@@ -361,9 +361,11 @@ function defaultSettings(){
     loyaltyMaxRedeemPercent:50,  // אחוז מקסימלי מסכום הקנייה שניתן לשלם בנקודות
     lowStockThreshold:2,
     whatsappTemplate:'שלום {customerName}, מצורף אלינו {docType} מס\' {docNumber} מ{businessName} על סך {total}. תודה על הקנייה!',
-    smsProvider:'', // שם/כתובת ספק סמס (אינטגרציית webhook כללית)
+    smsProvider:'', // legacy external provider
     smsApiKey:'',
     smsApiEndpoint:'',
+    mfixSmsGatewayEndpoint:'http://192.168.1.1/cgi-bin/mfix-sms',
+    mfixSmsGatewayKey:'',
     receiptFooterNote:'תודה שקניתם אצלנו! האחריות על המוצר בהתאם לתנאי היצרן.',
     promotions:[
       {id:uid('promo'), name:'1+1', type:'buyXgetYfree', active:false, buy:1, free:1, appliesTo:'all', categoryOrProductId:''},
@@ -1919,25 +1921,31 @@ function sendDocWhatsApp(saleId){
   window.open(url, '_blank');
   if(!phone) toast('לא הוזן טלפון למסמך זה — נפתח וואטסאפ ללא יעד קבוע','amber');
 }
+function mfixFindInvoiceUrl(value,depth){
+  if(depth>6||value==null)return '';
+  if(typeof value==='string'){const m=value.match(/https?:\/\/[^\s"'<>]+/i);return m?m[0].replace(/[),.]+$/,''):'';}
+  if(Array.isArray(value)){for(const item of value){const u=mfixFindInvoiceUrl(item,depth+1);if(u)return u;}return '';}
+  if(typeof value==='object'){
+    for(const key of ['invoiceUrl','documentUrl','publicUrl','viewUrl','receiptUrl','url','link','documentLink','shareUrl'])if(value[key]){const u=mfixFindInvoiceUrl(value[key],depth+1);if(u)return u;}
+    for(const key of Object.keys(value)){const u=mfixFindInvoiceUrl(value[key],depth+1);if(u)return u;}
+  }
+  return '';
+}
 async function sendDocSMS(saleId){
-  const sale = findSale(saleId);
-  const phone = saleDisplayPhone(sale);
-  if(!phone){ toast('לא הוזן מספר טלפון למסמך זה','err'); return; }
-  const s = STATE.settings;
-  if(!s.smsApiEndpoint){
-    toast('לא הוגדר ספק SMS בהגדרות. עברו להגדרות > הודעות כדי לחבר ספק (למשל: אינפורייל, Vonage וכד\').','amber');
-    return;
-  }
+  const sale=findSale(saleId), phone=saleDisplayPhone(sale);
+  if(!phone){toast('לא הוזן מספר טלפון למסמך זה','err');return;}
+  const endpoint=(STATE.settings.mfixSmsGatewayEndpoint||'http://192.168.1.1/cgi-bin/mfix-sms').trim().replace(/\/$/,'');
+  const key=(STATE.settings.mfixSmsGatewayKey||'').trim();
+  const invoiceUrl=sale.yeshInvoice?.invoiceUrl||sale.yeshInvoice?.url||sale.invoiceUrl||'';
+  if(!key){toast('יש להגדיר מפתח גישה לראוטר בהגדרות > שליחת מסמכים','err');return;}
+  if(!invoiceUrl){toast('לא נמצא קישור לחשבונית במסמך זה. יש לסנכרן מול יש חשבונית ולקבל קישור.','err');return;}
+  const normalizedPhone=phone.replace(/[\s()-]/g,'').replace(/^0/,'+972');
   try{
-    const res = await fetch(s.smsApiEndpoint, {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({apiKey:s.smsApiKey, to:phone, message:docSummaryText(sale)})
-    });
-    if(res.ok) toast('הודעת SMS נשלחה בהצלחה','ok');
-    else toast('שליחת ה-SMS נכשלה — בדקו את פרטי הספק בהגדרות','err');
-  }catch(e){
-    toast('לא ניתן להתחבר לספק ה-SMS. ודאו שכתובת ה-API נגישה ותקינה.','err');
-  }
+    const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify({to:normalizedPhone,message:invoiceUrl})});
+    const data=await res.json().catch(()=>({}));
+    if(res.ok&&data.ok!==false)toast('קישור החשבונית נשלח ב-SMS דרך הראוטר','ok');
+    else toast('שליחת SMS נכשלה: '+(data.error||('HTTP '+res.status)),'err');
+  }catch(e){toast('לא ניתן להתחבר לשרת ה-SMS בראוטר. בדקו שהקופה מחוברת ל-Wi-Fi שלו.','err');}
 }
 
 /* ===================== INVENTORY ===================== */
@@ -2974,11 +2982,11 @@ function renderSettings(){
         <div class="muted" style="font-size:11.5px;margin-top:4px;">ניתן להשתמש במשתנים: {customerName} {docType} {docNumber} {businessName} {total}</div>
       </div>
       <div class="grid2">
-        <div class="field"><label class="flabel">כתובת API של ספק SMS (Webhook)</label><input class="input" id="st_smsendpoint" value="${esc(s.smsApiEndpoint||'')}" style="direction:ltr;" placeholder="https://api.your-sms-provider.com/send"></div>
-        <div class="field"><label class="flabel">מפתח API (API Key)</label><input class="input" id="st_smskey" value="${esc(s.smsApiKey||'')}" style="direction:ltr;"></div>
+        <div class="field"><label class="flabel">כתובת שרת ה-SMS בראוטר</label><input class="input" id="st_mfixsmsendpoint" value="${esc(s.mfixSmsGatewayEndpoint||'http://192.168.1.1/cgi-bin/mfix-sms')}" style="direction:ltr;" placeholder="http://192.168.1.1/cgi-bin/mfix-sms"></div>
+        <div class="field"><label class="flabel">מפתח גישה לראוטר</label><input class="input" id="st_mfixsmskey" type="password" value="${esc(s.mfixSmsGatewayKey||'')}" style="direction:ltr;" autocomplete="off"></div>
       </div>
-      <div class="muted" style="font-size:12px;margin-bottom:10px;">שליחה ב-SMS דורשת חיבור לספק סמס חיצוני (כגון אינפורייל, Twilio, Vonage וכד'). וואטסאפ פועל ללא צורך בהגדרה, ישירות מהדפדפן.</div>
-      <button class="btn btn-primary" onclick="saveMessagingSettings()">💾 שמור</button>
+      <div class="muted" style="font-size:12px;margin-bottom:10px;">ה-SMS נשלח דרך ה-SIM שבראוטר AW1000. אין צורך בספק SMS חיצוני. הודעת ה-SMS תכיל את קישור החשבונית בלבד.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-primary" onclick="saveMessagingSettings()">💾 שמור הגדרות ראוטר</button><button class="btn btn-outline" onclick="testMfixSmsGateway()">🔌 בדוק חיבור לראוטר</button></div>
     </div>
 
     <div class="card">
@@ -3124,7 +3132,8 @@ async function syncSaleToYeshInvoice(sale){
     const res=await fetch(s.yeshInvoiceEndpoint,{method:'POST',headers,body:JSON.stringify(payload)});
     if(!res.ok) throw new Error('HTTP '+res.status);
     const data=await res.json().catch(()=>({}));
-    sale.yeshInvoice={status:'synced',syncedAt:new Date().toISOString(),responseId:data.id||data.documentId||data.number||null,lastError:null};
+    const invoiceUrl=mfixFindInvoiceUrl(data,0)||sale.yeshInvoice?.invoiceUrl||'';
+    sale.yeshInvoice={status:'synced',syncedAt:new Date().toISOString(),responseId:data.id||data.documentId||data.number||null,invoiceUrl,lastError:null};
     await persist('sales'); logAudit('סנכרון יש חשבונית','מסמך #'+sale.number+' סונכרן'); await persist('auditLog');
     return data;
   }catch(e){
@@ -3217,12 +3226,23 @@ async function saveLoyaltySettings(){
   await persist('settings'); toast('הגדרות מועדון נשמרו','ok');
 }
 async function saveMessagingSettings(){
-  Object.assign(STATE.settings,{
-    whatsappTemplate:document.getElementById('st_watemplate').value,
-    smsApiEndpoint:document.getElementById('st_smsendpoint').value.trim(),
-    smsApiKey:document.getElementById('st_smskey').value.trim()
-  });
-  await persist('settings'); toast('הגדרות שליחה נשמרו','ok');
+  const endpoint=(document.getElementById('st_mfixsmsendpoint')?.value||'').trim().replace(/\/$/,'');
+  const key=(document.getElementById('st_mfixsmskey')?.value||'').trim();
+  if(!endpoint || !/^https?:\/\//i.test(endpoint)){toast('יש להזין כתובת שרת תקינה של הראוטר','err');return;}
+  if(!key){toast('יש להזין מפתח גישה שהוגדר בראוטר','err');return;}
+  Object.assign(STATE.settings,{whatsappTemplate:document.getElementById('st_watemplate').value,mfixSmsGatewayEndpoint:endpoint,mfixSmsGatewayKey:key});
+  await persist('settings'); toast('הגדרות שרת ה-SMS נשמרו','ok');
+}
+async function testMfixSmsGateway(){
+  const endpoint=(document.getElementById('st_mfixsmsendpoint')?.value||STATE.settings.mfixSmsGatewayEndpoint||'').trim().replace(/\/$/,'');
+  const key=(document.getElementById('st_mfixsmskey')?.value||STATE.settings.mfixSmsGatewayKey||'').trim();
+  if(!endpoint||!key){toast('יש להזין כתובת ראוטר ומפתח גישה','err');return;}
+  try{
+    const res=await fetch(endpoint,{method:'GET',headers:{Authorization:'Bearer '+key}});
+    const data=await res.json().catch(()=>({}));
+    if(res.ok&&data.ok===true)toast('הראוטר מחובר ומוכן לשליחת SMS','ok');
+    else toast('הראוטר הגיב אך האימות נכשל: '+(data.error||('HTTP '+res.status)),'err');
+  }catch(e){toast('אין תקשורת עם הראוטר. ודאו שהקופה מחוברת ל-Wi-Fi שלו.','err');}
 }
 async function saveRoleSettings(){
   const rolesEnabled=document.getElementById('st_rolesenabled').checked;
