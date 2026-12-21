@@ -1,0 +1,4 @@
+MFIX Z92 Print Bridge v1.0.1+2
+Build includes automatic trailing white-space trimming.
+HTTP bridge remains on 127.0.0.1:4010.
+WhatsApp port 4002 is not modified.
