@@ -8765,9 +8765,46 @@ try{ document.getElementById('mfix-rawbt-ready')?.remove(); }catch(_){}
         else toast464('הדפסה נכשלה: '+(res?.error||'שגיאה'),4200);
       });
     }else{
-      const intent=makeIntent(p.base64);
-      lastIntent=intent;
-      openRawBT(intent,false);
+      // Z92 built-in printer bridge: use the separately installed MFIX Z92
+      // helper on loopback. If it is not running, retain the existing RawBT path.
+      (async()=>{
+        const endpoint='http://127.0.0.1:4010';
+        let available=false;
+        try{
+          const health=await fetch(endpoint+'/health',{method:'GET',cache:'no-store'});
+          if(health.ok){
+            const info=await health.json();
+            available=info && info.ok===true && info.service==='MFIX Z92 Direct Printer';
+          }
+        }catch(_){}
+        if(!available){
+          const intent=makeIntent(p.base64);
+          lastIntent=intent;
+          openRawBT(intent,false);
+          return;
+        }
+        try{
+          toast464('שולח ישירות למדפסת המובנית…',2200);
+          const response=await fetch(endpoint+'/print',{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            cache:'no-store',
+            body:JSON.stringify({pdfBase64:p.base64})
+          });
+          let result={};
+          try{result=await response.json()}catch(_){}
+          if(!response.ok || result.ok!==true){
+            throw new Error(result.error||('HTTP '+response.status));
+          }
+          try{sessionStorage.setItem('mfixLastNativePdf614',p.base64)}catch(_){}
+          toast464('החשבונית נשלחה למדפסת המובנית ✓',2600);
+        }catch(err){
+          // Do not auto-fallback after a print request was accepted by the helper:
+          // that could create duplicate receipts. Report the exact failure.
+          toast464('ההדפסה הישירה נכשלה: '+String(err&&err.message||err),5000);
+          console.error('[MFIX Z92 DIRECT PRINT]',err);
+        }
+      })();
     }
   },false);
 
