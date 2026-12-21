@@ -1,0 +1,1 @@
+MFIX Z92 Print Bridge build source. This directory is isolated from the existing POS application. The bridge listens on its existing local port 4010 and trims trailing blank rows from rendered invoice pages. This file also triggers the dedicated GitHub Actions APK build workflow.
