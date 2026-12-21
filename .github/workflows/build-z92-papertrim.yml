@@ -1,0 +1,26 @@
+name: Build MFIX Z92 Print Bridge APK (Paper Trim)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mfix_z92_print_bridge/**'
+      - '.github/workflows/build-z92-papertrim.yml'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.2'
+          channel: stable
+      - name: Build release APK
+        working-directory: mfix_z92_print_bridge
+        run: |
+          chmod +x build_android.sh
+          ./build_android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MFIX_Z92_Print_Bridge_PaperTrim_v1_1
+          path: mfix_z92_print_bridge/build-output/MFIX_Z92_Print_Bridge.apk
+          if-no-files-found: error
